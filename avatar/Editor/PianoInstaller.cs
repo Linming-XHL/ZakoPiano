@@ -41,6 +41,60 @@ namespace ZakoPiano
             window.Show();
         }
 
+        [MenuItem("Tools/ZakoPiano/Repair Installed Avatar")]
+        private static void RepairSelectedAvatar()
+        {
+            var selected = Selection.activeGameObject;
+            var avatar = selected ? selected.GetComponentInParent<VRCAvatarDescriptor>(true) : null;
+            var fx = avatar && !EditorUtility.IsPersistent(avatar) && avatar.transform.Find(RigName)
+                ? avatar.baseAnimationLayers?.FirstOrDefault(layer => layer.type == VRCAvatarDescriptor.AnimLayerType.FX)
+                    .animatorController as AnimatorController
+                : null;
+            if (!fx || !AssetDatabase.GetAssetPath(fx).StartsWith(OutputRoot + "/", StringComparison.Ordinal))
+            {
+                EditorUtility.DisplayDialog("ZakoPiano", "Select an installed ZakoPiano Avatar in the scene with its generated FX controller assigned.", "OK");
+                return;
+            }
+
+            int repaired = 0;
+            int found = 0;
+            for (int voice = 1; voice <= 4; voice++)
+            {
+                var layer = fx.layers.FirstOrDefault(candidate => candidate.name == "ZakoPiano Voice " + voice);
+                var silent = layer?.stateMachine?.states.FirstOrDefault(child => child.state && child.state.name == "Silent").state;
+                if (!silent)
+                    continue;
+                var stop = silent.behaviours.OfType<VRCAnimatorPlayAudio>().FirstOrDefault(behaviour =>
+                    behaviour && behaviour.SourcePath == RigName + "/Voice" + voice &&
+                    behaviour.StopOnEnter && !behaviour.PlayOnEnter);
+                if (!stop)
+                    continue;
+                found++;
+                if (stop.Clips != null)
+                    continue;
+                Undo.RecordObject(stop, "Repair ZakoPiano audio state");
+                InitializeStopClips(stop);
+                EditorUtility.SetDirty(stop);
+                repaired++;
+            }
+
+            if (repaired != 0)
+            {
+                EditorUtility.SetDirty(fx);
+                AssetDatabase.SaveAssets();
+            }
+            string result = found == 4
+                ? $"Checked four ZakoPiano stop states and repaired {repaired}. Run the VRChat SDK build again."
+                : $"Found {found} of the four ZakoPiano stop states and repaired {repaired}. Check that the Avatar uses the original generated ZakoPiano FX controller.";
+            EditorUtility.DisplayDialog("ZakoPiano", result, "OK");
+        }
+
+        private static void InitializeStopClips(VRCAnimatorPlayAudio stop)
+        {
+            // The SDK build scanner enumerates Clips even for a stop-only state.
+            stop.Clips = Array.Empty<AudioClip>();
+        }
+
         private void OnEnable() => SceneView.duringSceneGui += DrawPreview;
         private void OnDisable()
         {
@@ -425,6 +479,7 @@ namespace ZakoPiano
                 stop.SourcePath = Path(node);
                 stop.StopOnEnter = true;
                 stop.PlayOnEnter = false;
+                InitializeStopClips(stop);
                 Connect(machine.AddAnyStateTransition(idle), AnimatorConditionMode.IfNot, Enabled);
                 Connect(machine.AddAnyStateTransition(idle), AnimatorConditionMode.Equals, parameter);
                 for (int value = 1; value <= 42; value++)

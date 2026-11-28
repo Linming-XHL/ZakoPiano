@@ -39,6 +39,8 @@ ZakoPiano 为 VRChat Humanoid Avatar 添加一架 21 键钢琴。通过轮盘开
 
 ### Avatar 安装包
 
+已安装 v0.1.0 或 v0.2.0 的 Avatar 可以原地升级。导入 v0.2.1 的 Avatar 安装包，选中 Hierarchy 里的 Avatar 根节点，然后执行 **Tools → ZakoPiano → Repair Installed Avatar**。修复工具会检查四个止音状态，保留琴的位置和已生成的动画。随后在 VRChat SDK 中重新构建。
+
 1. 用 VRChat Creator Companion 打开使用 Unity 2022.3 和 Avatars SDK 的工程。安装器参照 SDK 3.10.6 编写。
 2. 导入 `.unitypackage`。在场景中选中带 **VRC Avatar Descriptor** 的有效 **Humanoid** Avatar，建议先复制一份作测试。
 3. 打开 **Tools → ZakoPiano → Install on Avatar**。用 **Fit to Avatar** 自动定位，在场景预览中按需调整琴的位置、大小和左右手触点。
