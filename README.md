@@ -99,4 +99,3 @@ Unity 端修改后重新构建并导入 .unitypackage。在一个兼容的 PC Av
 
 - [VRChat OSC Avatar Parameters](https://docs.vrchat.com/docs/osc-avatar-parameters)
 - [VRChat Spatial Audio Source](https://creators.vrchat.com/worlds/components/vrc_spatialaudiosource/)
-- [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的 README 导航结构
