@@ -1,9 +1,7 @@
-ZakoPiano v0.2.1 修复了 Avatar 的止音状态未初始化音频列表、触发 VRChat SDK 构建空引用的问题。
+ZakoPiano v0.2.2 改进了配套服务对已启动 VRChat 的发现。
 
-已安装旧版的 Avatar 可以在原项目中修复：
+- Windows 和 Linux Steam／Proton 可以通过最新的 VRChat 日志获取本地 OSCQuery 端口，补充 mDNS 发现。
+- 托盘区分等待 OSC、已连接等待开琴、当前 Avatar 无钢琴参数与演奏中的状态。
+- 静默处理 mDNS 内部查询日志，仅在状态变化时输出相关信息。
 
-1. 导入此版本的 Avatar `.unitypackage`。
-2. 在 Hierarchy 选中装有 ZakoPiano 的 Avatar。
-3. 执行 **Tools → ZakoPiano → Repair Installed Avatar**，然后重新构建。
-
-v0.2.0 托盘服务可继续使用。此次修改参照 SDK 3.10.6 的校验代码进行了静态核对，尚未在实际 Avatar 工程中复测。
+已安装 v0.2.1 Avatar 的用户只需更新配套服务。

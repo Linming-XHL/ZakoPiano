@@ -37,6 +37,7 @@ type piano struct {
 	lastOSC   time.Time
 	capturing bool
 	lastError string
+	oscStatus string
 }
 
 func oscString(buf *bytes.Buffer, value string) {
@@ -111,6 +112,9 @@ func (p *piano) setEnabled(enabled bool, send bool) {
 		p.capturing = false
 		if enabled {
 			p.lastError = ""
+			log.Print("已收到 VRChat 开琴状态")
+		} else {
+			log.Print("VRChat 钢琴已退出演奏状态")
 		}
 		p.notify()
 	}
@@ -208,7 +212,9 @@ func (p *piano) receive(packet []byte, depth int) {
 	switch addr {
 	case "/avatar/change":
 		if kind == ",s" {
+			p.lastOSC = time.Now()
 			p.setEnabled(false, false)
+			p.setOSCStatus("VRChat 已连接 · 等待当前 Avatar 的钢琴参数")
 		}
 	case prefix + "Enabled":
 		switch {
@@ -229,11 +235,20 @@ func (p *piano) notify() {
 	}
 }
 
+func (p *piano) setOSCStatus(status string) {
+	if p.oscStatus != status {
+		p.oscStatus = status
+		log.Print(status)
+		p.notify()
+	}
+}
+
 func (p *piano) remoteEnabled(enabled bool) {
 	if enabled && time.Until(p.hideUntil) > 1850*time.Millisecond {
 		return
 	}
 	p.lastOSC = time.Now()
+	p.setOSCStatus("VRChat 已连接 · 等待轮盘开琴")
 	if !enabled {
 		p.hideUntil = time.Time{}
 	}
@@ -302,7 +317,7 @@ func main() {
 		}
 	}()
 
-	fmt.Printf("ZakoPiano  •  waiting for VRChat OSC from %s\n", target.IP)
+	fmt.Printf("ZakoPiano · OSC 输入 %s · 监听 %s\n", target, output.LocalAddr())
 	runTray(ctx, p, stop)
 	p.Lock()
 	if p.enabled {

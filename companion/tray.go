@@ -19,7 +19,7 @@ func runTray(ctx context.Context, p *piano, stop context.CancelFunc) {
 		systray.SetIcon(icon)
 		systray.SetTitle("ZakoPiano")
 		systray.SetTooltip("ZakoPiano")
-		status := systray.AddMenuItem("等待 VRChat 开琴", "琴键抓取状态")
+		status := systray.AddMenuItem("等待 VRChat OSC", "琴键抓取状态")
 		status.Disable()
 		closePiano := systray.AddMenuItem("收起钢琴", "关闭 VRChat 钢琴并归还键盘")
 		closePiano.Disable()
@@ -29,7 +29,7 @@ func runTray(ctx context.Context, p *piano, stop context.CancelFunc) {
 		go func() {
 			render := func() {
 				p.Lock()
-				enabled, capturing, lastError := p.enabled, p.capturing, p.lastError
+				enabled, capturing, lastError, oscStatus := p.enabled, p.capturing, p.lastError, p.oscStatus
 				p.Unlock()
 				switch {
 				case lastError != "":
@@ -38,8 +38,10 @@ func runTray(ctx context.Context, p *piano, stop context.CancelFunc) {
 					status.SetTitle("演奏中 · Esc 收琴")
 				case enabled:
 					status.SetTitle("正在连接全局键盘")
+				case oscStatus != "":
+					status.SetTitle(oscStatus)
 				default:
-					status.SetTitle("等待 VRChat 开琴")
+					status.SetTitle("等待 VRChat OSC · 请确认游戏已启用 OSC")
 				}
 				if enabled {
 					closePiano.Enable()

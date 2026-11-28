@@ -95,13 +95,15 @@ macOS 可控制另一台电脑上的 VRChat。将示例地址替换成实际的�
 
 ### 联调
 
-服务通过 UDP 接收轮盘状态，同时尝试通过本机 OSCQuery 读取已经打开的钢琴。个别 VRChat 版本或配置不提供当前值时，重新切换一次轮盘。检查默认 UDP 端口 9000/9001 是否可用，必要时为 VRChat 设置 `--osc=9000:127.0.0.1:9001`。VRChat 当前没有原生 macOS 客户端，macOS 下载项是配套服务。
+服务通过 UDP 接收轮盘状态，并尝试用 OSCQuery 读取已经打开的钢琴。在 Linux Steam／Proton 和 Windows 上，服务也会从本机最新的 VRChat 日志读取公布的 OSCQuery 端口，只使用端口数字。托盘会区分等待 OSC、已连接等待开琴、当前 Avatar 无钢琴参数及正在演奏。
+
+若 VRChat 已启动，托盘仍显示「等待 VRChat OSC」，在游戏的 **Options → OSC → Enabled** 开启 OSC，切换到装有 ZakoPiano 的 Avatar，再从 **Expressions** 切换一次 ZakoPiano 的开关。若仍收不到消息，在 Steam 的 VRChat 启动选项加入 `--osc=9000:127.0.0.1:9001`，重启 VRChat。检查 UDP 9000／9001 是否已被其他 OSC 服务占用。VRChat 当前没有原生 macOS 客户端，macOS 下载项是配套服务。
 
 远端通过同步的 Avatar 参数触发琴声。快速同音连击、多人环境下的短音、机械键盘的多键同时按下能力，以及各系统的真实键盘抓取行为，需要按实际设备测试。Avatar 音频也受旁观者的 Avatar 音量、安全设置及世界设置影响。
 
 ## 开发
 
-依赖项为 **Go 1.22+**、**Python 3.9+**。演奏程序使用原生托盘和系统输入接口。Linux 可交叉编译 Windows 包。macOS 包需要在安装 Xcode 命令行工具的 Mac 上构建。
+依赖项为 **Go 1.25+**、**Python 3.9+**。演奏程序使用原生托盘和系统输入接口。Linux 可交叉编译 Windows 包。macOS 包需要在安装 Xcode 命令行工具的 Mac 上构建。
 
 ```sh
 go test ./...
