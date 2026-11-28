@@ -18,7 +18,6 @@ namespace ZakoPiano
         private const string RigName = "ZakoPiano";
         private const string OutputRoot = "Assets/ZakoPianoGenerated";
         private const string SdkAction = "Packages/com.vrchat.avatars/Samples/AV3 Demo Assets/Animation/Controllers/vrc_AvatarV3ActionLayer.controller";
-        private static readonly int[] Semitones = { 0, 2, 4, 5, 7, 9, 11 };
 
         private VRCAvatarDescriptor descriptor;
         private Vector3 position;
@@ -36,7 +35,7 @@ namespace ZakoPiano
             if (selected && selected.GetComponentInParent<VRCAvatarDescriptor>())
             {
                 window.descriptor = selected.GetComponentInParent<VRCAvatarDescriptor>();
-                window.Fit();
+                window.LoadPlacement();
             }
             window.Show();
         }
@@ -46,53 +45,31 @@ namespace ZakoPiano
         {
             var selected = Selection.activeGameObject;
             var avatar = selected ? selected.GetComponentInParent<VRCAvatarDescriptor>(true) : null;
-            var fx = avatar && !EditorUtility.IsPersistent(avatar) && avatar.transform.Find(RigName)
-                ? avatar.baseAnimationLayers?.FirstOrDefault(layer => layer.type == VRCAvatarDescriptor.AnimLayerType.FX)
-                    .animatorController as AnimatorController
-                : null;
-            if (!fx || !AssetDatabase.GetAssetPath(fx).StartsWith(OutputRoot + "/", StringComparison.Ordinal))
+            try
             {
-                EditorUtility.DisplayDialog("ZakoPiano", "Select an installed ZakoPiano Avatar in the scene with its generated FX controller assigned.", "OK");
-                return;
-            }
-
-            int repaired = 0;
-            int found = 0;
-            for (int voice = 1; voice <= 4; voice++)
-            {
-                var layer = fx.layers.FirstOrDefault(candidate => candidate.name == "ZakoPiano Voice " + voice);
-                var silent = layer?.stateMachine?.states.FirstOrDefault(child => child.state && child.state.name == "Silent").state;
-                if (!silent)
-                    continue;
-                var stop = silent.behaviours.OfType<VRCAnimatorPlayAudio>().FirstOrDefault(behaviour =>
-                    behaviour && behaviour.SourcePath == RigName + "/Voice" + voice &&
-                    behaviour.StopOnEnter && !behaviour.PlayOnEnter);
-                if (!stop)
-                    continue;
-                found++;
-                if (stop.Clips != null)
-                    continue;
-                Undo.RecordObject(stop, "Repair ZakoPiano audio state");
-                InitializeStopClips(stop);
-                EditorUtility.SetDirty(stop);
-                repaired++;
-            }
-
-            if (repaired != 0)
-            {
-                EditorUtility.SetDirty(fx);
+                var rig = avatar && !EditorUtility.IsPersistent(avatar) ? avatar.transform.Find(RigName) : null;
+                if (!rig)
+                    throw new InvalidOperationException("Select an Avatar with ZakoPiano installed.");
+                var fx = GeneratedController(avatar, VRCAvatarDescriptor.AnimLayerType.FX);
+                PianoAudio.Repair(fx, rig, null);
                 AssetDatabase.SaveAssets();
+                EditorSceneManager.MarkSceneDirty(avatar.gameObject.scene);
+                EditorUtility.DisplayDialog("ZakoPiano", "Audio settings were updated on the four voices. Save the scene and build the Avatar again.", "OK");
             }
-            string result = found == 4
-                ? $"Checked four ZakoPiano stop states and repaired {repaired}. Run the VRChat SDK build again."
-                : $"Found {found} of the four ZakoPiano stop states and repaired {repaired}. Check that the Avatar uses the original generated ZakoPiano FX controller.";
-            EditorUtility.DisplayDialog("ZakoPiano", result, "OK");
+            catch (Exception error)
+            {
+                Debug.LogException(error);
+                EditorUtility.DisplayDialog("ZakoPiano", error.Message, "OK");
+            }
         }
 
-        private static void InitializeStopClips(VRCAnimatorPlayAudio stop)
+        private static AnimatorController GeneratedController(VRCAvatarDescriptor avatar, VRCAvatarDescriptor.AnimLayerType type)
         {
-            // The SDK build scanner enumerates Clips even for a stop-only state.
-            stop.Clips = Array.Empty<AudioClip>();
+            var controller = avatar.baseAnimationLayers?.FirstOrDefault(layer => layer.type == type)
+                .animatorController as AnimatorController;
+            if (!controller || !AssetDatabase.GetAssetPath(controller).StartsWith(OutputRoot + "/", StringComparison.Ordinal))
+                throw new InvalidOperationException("The Avatar must use its generated ZakoPiano " + type + " controller.");
+            return controller;
         }
 
         private void OnEnable() => SceneView.duringSceneGui += DrawPreview;
@@ -107,7 +84,7 @@ namespace ZakoPiano
             EditorGUI.BeginChangeCheck();
             descriptor = (VRCAvatarDescriptor)EditorGUILayout.ObjectField("Scene Avatar", descriptor, typeof(VRCAvatarDescriptor), true);
             if (EditorGUI.EndChangeCheck())
-                Fit();
+                LoadPlacement();
 
             EditorGUI.BeginChangeCheck();
             position = EditorGUILayout.Vector3Field("Keyboard position (local)", position);
@@ -119,19 +96,22 @@ namespace ZakoPiano
             if (EditorGUI.EndChangeCheck())
                 SceneView.RepaintAll();
 
-            EditorGUILayout.HelpBox("Select a scene instance of a Humanoid Avatar. Fit and inspect the guide in Scene view before installing. Install on an unmodified copy if you want to try another calibration.", MessageType.Info);
+            var existing = descriptor ? descriptor.transform.Find(RigName) : null;
+            EditorGUILayout.HelpBox(existing
+                ? "Fit to Avatar loads the revised placement. The Scene guide shows the proposed position. Update Installed Piano applies it and regenerates the hand poses."
+                : "Select a scene instance of a Humanoid Avatar. Fit and inspect the guide in Scene view before installing.", MessageType.Info);
             using (new EditorGUI.DisabledScope(!descriptor || EditorApplication.isPlayingOrWillChangePlaymode))
             {
                 if (GUILayout.Button("Fit to Avatar"))
                     Fit();
-                if (GUILayout.Button("Install ZakoPiano"))
+                if (GUILayout.Button(existing ? "Update Installed Piano" : "Install ZakoPiano"))
                 {
                     try
                     {
-                        float error = Install();
-                        string result = "ZakoPiano assets and Avatar settings were generated. Save the scene and run Unity / VRChat Build & Test.";
+                        float error = existing ? UpdatePlacement(existing) : Install();
+                        string result = "Save the scene and run Unity / VRChat Build & Test.";
                         if (error > 0.016f)
-                            result += "\n\nSome contact points were outside the calculated arm reach. Check the animation and adjust the keyboard position or scale on an unmodified copy.";
+                            result += "\n\nSome contact points were outside the calculated arm reach. Check the animation and adjust the keyboard position or scale.";
                         EditorUtility.DisplayDialog("ZakoPiano", result, "OK");
                     }
                     catch (Exception error)
@@ -141,6 +121,24 @@ namespace ZakoPiano
                     }
                 }
             }
+        }
+
+        private void LoadPlacement()
+        {
+            var rig = descriptor ? descriptor.transform.Find(RigName) : null;
+            if (!rig)
+            {
+                Fit();
+                return;
+            }
+            position = rig.localPosition;
+            scale = rig.localScale.x;
+            leftOffset = rightOffset = Vector3.zero;
+            var spatial = rig.GetComponentInChildren<VRCSpatialAudioSource>(true);
+            if (spatial)
+                far = spatial.Far;
+            SceneView.RepaintAll();
+            Repaint();
         }
 
         private void Fit()
@@ -158,7 +156,7 @@ namespace ZakoPiano
             Vector3 localHead = descriptor.transform.InverseTransformPoint(head.position);
             scale = Mathf.Max(0.05f, (localHead.y - localHip.y) / 0.61f);
             position = new Vector3((localHip.x + localHead.x) * 0.5f, localHip.y + 0.11f * scale,
-                localHip.z + 0.32f * scale);
+                localHip.z + 0.45f * scale);
             leftOffset = rightOffset = Vector3.zero;
             SceneView.RepaintAll();
             Repaint();
@@ -168,8 +166,10 @@ namespace ZakoPiano
         {
             if (!preview || !descriptor || !descriptor.gameObject.scene.IsValid())
                 return;
+            var rig = descriptor.transform.Find(RigName);
+            var rotation = rig ? rig.localRotation : Quaternion.identity;
             using (new Handles.DrawingScope(new Color(1f, 0.72f, 0.36f),
-                descriptor.transform.localToWorldMatrix * Matrix4x4.TRS(position, Quaternion.identity, Vector3.one * scale)))
+                descriptor.transform.localToWorldMatrix * Matrix4x4.TRS(position, rotation, Vector3.one * scale)))
             {
                 Handles.DrawWireCube(new Vector3(0, -0.025f, 0.016f), new Vector3(0.521f, 0.036f, 0.168f));
                 for (int n = 0; n < PianoGeometry.NoteCount; n++)
@@ -178,6 +178,61 @@ namespace ZakoPiano
                     Handles.DrawWireCube(new Vector3(contact.x, -0.006f, 0), new Vector3(0.021f, 0.012f, 0.115f));
                     Handles.DrawWireDisc(contact + (n < 10 ? leftOffset : rightOffset), Vector3.up, 0.005f);
                 }
+            }
+        }
+
+        private float UpdatePlacement(Transform rig)
+        {
+            if (!descriptor.gameObject.scene.IsValid() || EditorUtility.IsPersistent(descriptor))
+                throw new InvalidOperationException("Select a scene Avatar instance.");
+            var model = descriptor.GetComponent<Animator>();
+            if (!model || !model.avatar || !model.avatar.isValid || !model.isHuman)
+                throw new InvalidOperationException("The Avatar requires a valid Humanoid rig.");
+            var fx = GeneratedController(descriptor, VRCAvatarDescriptor.AnimLayerType.FX);
+            var action = GeneratedController(descriptor, VRCAvatarDescriptor.AnimLayerType.Action);
+            var copy = Instantiate(descriptor.gameObject, descriptor.transform.parent);
+            var updates = new List<(AnimationClip target, AnimationClip replacement)>();
+            Undo.IncrementCurrentGroup();
+            int undoGroup = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("Update ZakoPiano");
+            try
+            {
+                copy.hideFlags = HideFlags.HideAndDontSave;
+                var animator = copy.GetComponent<Animator>();
+                animator.runtimeAnimatorController = null;
+                animator.Rebind();
+                var piano = PianoGeometry.Child(copy.transform, "ZakoPiano placement preview", position);
+                piano.localRotation = rig.localRotation;
+                piano.localScale = Vector3.one * scale;
+                float result = BuildHands(action, null, animator, piano, null, updates);
+
+                PianoAudio.Repair(fx, rig, far);
+                foreach (var update in updates)
+                {
+                    Undo.RecordObject(update.target, "Rebake ZakoPiano hand pose");
+                    update.replacement.name = update.target.name;
+                    EditorUtility.CopySerialized(update.replacement, update.target);
+                    EditorUtility.SetDirty(update.target);
+                }
+                Undo.RecordObject(rig, "Move ZakoPiano");
+                rig.localPosition = position;
+                rig.localScale = Vector3.one * scale;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(rig);
+                EditorSceneManager.MarkSceneDirty(descriptor.gameObject.scene);
+                AssetDatabase.SaveAssets();
+                Undo.CollapseUndoOperations(undoGroup);
+                return result;
+            }
+            catch
+            {
+                Undo.RevertAllDownToGroup(undoGroup);
+                throw;
+            }
+            finally
+            {
+                foreach (var update in updates)
+                    DestroyImmediate(update.replacement);
+                DestroyImmediate(copy);
             }
         }
 
@@ -230,7 +285,7 @@ namespace ZakoPiano
                     action.AddParameter(Prefix + "Hand" + hand, AnimatorControllerParameterType.Int);
 
                 // Bake on a hidden copy so the author's Avatar pose stays untouched.
-                var copy = Instantiate(descriptor.gameObject);
+                var copy = Instantiate(descriptor.gameObject, descriptor.transform.parent);
                 copy.name = "ZakoPiano temporary pose";
                 copy.hideFlags = HideFlags.HideAndDontSave;
                 poseAnimator = copy.GetComponent<Animator>();
@@ -444,66 +499,37 @@ namespace ZakoPiano
 
         private void BuildAudio(AnimatorController fx, Transform rig, AnimationClip empty)
         {
-            string[] matches = AssetDatabase.FindAssets("PianoSample1 t:AudioClip");
-            string first = matches.Select(AssetDatabase.GUIDToAssetPath).FirstOrDefault(p => p.EndsWith("/Samples/PianoSample1.wav", StringComparison.Ordinal));
-            if (first == null)
-                throw new InvalidOperationException("The ZakoPiano audio files are missing. Reimport the complete package.");
-            string samplesDirectory = System.IO.Path.GetDirectoryName(first).Replace('\\', '/');
-            AudioClip[] samples = new AudioClip[7];
-            for (int i = 0; i < samples.Length; i++)
-            {
-                samples[i] = AssetDatabase.LoadAssetAtPath<AudioClip>(samplesDirectory + "/PianoSample" + (i + 1) + ".wav");
-                if (!samples[i])
-                    throw new InvalidOperationException("Missing ZakoPiano audio sample " + (i + 1));
-            }
+            var samples = PianoAudio.LoadSamples();
 
             for (int voice = 1; voice <= 4; voice++)
             {
                 string parameter = Prefix + "Voice" + voice;
                 var node = PianoGeometry.Child(rig, "Voice" + voice, new Vector3(0, 0, 0.04f));
                 var source = node.gameObject.AddComponent<AudioSource>();
-                source.playOnAwake = false;
-                source.spatialBlend = 1;
-                source.spatialize = true;
-                source.dopplerLevel = 0;
-                source.maxDistance = far;
                 var spatial = node.gameObject.AddComponent<VRCSpatialAudioSource>();
-                spatial.Gain = 0;
-                spatial.Near = 0;
-                spatial.Far = far;
-                spatial.UseAudioSourceVolumeCurve = false;
+                PianoAudio.ConfigureSource(source, spatial, samples[0], far);
 
                 var machine = AddLayer(fx, "Voice " + voice);
                 var idle = State(machine, "Silent", empty);
                 var stop = idle.AddStateMachineBehaviour<VRCAnimatorPlayAudio>();
-                stop.SourcePath = Path(node);
-                stop.StopOnEnter = true;
-                stop.PlayOnEnter = false;
-                InitializeStopClips(stop);
+                PianoAudio.ConfigureBehaviour(stop, Path(node), samples, 0);
+
                 Connect(machine.AddAnyStateTransition(idle), AnimatorConditionMode.IfNot, Enabled);
                 Connect(machine.AddAnyStateTransition(idle), AnimatorConditionMode.Equals, parameter);
                 for (int value = 1; value <= 42; value++)
                 {
-                    int note = (value - 1) % 21;
                     var strike = State(machine, "Strike " + value, empty);
                     var transition = machine.AddAnyStateTransition(strike);
                     Connect(transition, AnimatorConditionMode.Equals, parameter, value);
                     transition.AddCondition(AnimatorConditionMode.If, 0, Enabled);
                     var audio = strike.AddStateMachineBehaviour<VRCAnimatorPlayAudio>();
-                    audio.SourcePath = Path(node);
-                    audio.Clips = new[] { samples[note / 3] };
-                    float pitch = Mathf.Pow(2, (Midi(note) - Midi(note / 3 * 3 + 1)) / 12f);
-                    audio.Pitch = new Vector2(pitch, pitch);
-                    audio.Volume = new Vector2(0.55f, 0.55f);
-                    audio.PlayOnEnter = true;
-                    audio.StopOnEnter = true;
+                    PianoAudio.ConfigureBehaviour(audio, Path(node), samples, value);
                 }
             }
         }
 
-        private static int Midi(int note) => 48 + note / 7 * 12 + Semitones[note % 7];
-
-        private float BuildHands(AnimatorController action, string folder, Animator animator, Transform piano, AnimationClip empty)
+        private float BuildHands(AnimatorController action, string folder, Animator animator, Transform piano, AnimationClip empty,
+            List<(AnimationClip target, AnimationClip replacement)> updates = null)
         {
             var bones = animator.GetComponentsInChildren<Transform>(true);
             var rest = bones.Select(bone => bone.localRotation).ToArray();
@@ -513,9 +539,19 @@ namespace ZakoPiano
                 bool left = side == 0;
                 string hand = left ? "Left" : "Right";
                 string parameter = Prefix + "Hand" + (side + 1);
-                var machine = AddLayer(action, hand + " hand", PianoPose.HandMask(left, folder + "/" + hand + "Mask.mask"));
-                var off = State(machine, "Neutral", empty);
-                Connect(machine.AddAnyStateTransition(off), AnimatorConditionMode.IfNot, Enabled);
+                AnimatorStateMachine machine;
+                if (updates == null)
+                {
+                    machine = AddLayer(action, hand + " hand", PianoPose.HandMask(left, folder + "/" + hand + "Mask.mask"));
+                    var off = State(machine, "Neutral", empty);
+                    Connect(machine.AddAnyStateTransition(off), AnimatorConditionMode.IfNot, Enabled);
+                }
+                else
+                {
+                    machine = action.layers.FirstOrDefault(layer => layer.name == "ZakoPiano " + hand + " hand")?.stateMachine;
+                    if (!machine)
+                        throw new InvalidOperationException("Missing generated ZakoPiano " + hand + " hand layer.");
+                }
                 int start = left ? 0 : 10;
                 int end = left ? 10 : 21;
                 for (int value = start; value <= end; value++)
@@ -524,10 +560,24 @@ namespace ZakoPiano
                         bones[i].localRotation = rest[i];
                     bool hover = value == end;
                     int note = hover ? (start + end) / 2 : value;
+                    string stateName = hover ? "Hover" : "Key " + (note + 1);
+                    var target = updates == null ? null : machine.states
+                        .FirstOrDefault(child => child.state && child.state.name == stateName).state?.motion as AnimationClip;
+                    if (updates != null && (!target ||
+                        !AssetDatabase.GetAssetPath(target).StartsWith(OutputRoot + "/", StringComparison.Ordinal)))
+                        throw new InvalidOperationException("Missing generated ZakoPiano hand clip " + hand + " / " + stateName + ".");
+                    string path = updates == null
+                        ? folder + "/" + hand + (hover ? "Hover" : "Key" + note) + ".anim"
+                        : null;
                     var motion = PianoPose.Bake(animator, piano, left, note, !hover, left ? leftOffset : rightOffset,
-                        folder + "/" + hand + (hover ? "Hover" : "Key" + note) + ".anim", out float error);
+                        path, out float error);
                     maximumError = Mathf.Max(error, maximumError);
-                    var pose = State(machine, hover ? "Hover" : "Key " + (note + 1), motion);
+                    if (updates != null)
+                    {
+                        updates.Add((target, motion));
+                        continue;
+                    }
+                    var pose = State(machine, stateName, motion);
                     var transition = machine.AddAnyStateTransition(pose);
                     Connect(transition, AnimatorConditionMode.Equals, parameter, hover ? 0 : note + 1, 0.055f);
                     transition.AddCondition(AnimatorConditionMode.If, 0, Enabled);

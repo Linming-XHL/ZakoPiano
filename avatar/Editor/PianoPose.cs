@@ -69,7 +69,8 @@ namespace ZakoPiano
                         AnimationCurve.Constant(0, 1f / 60, pose.muscles[i]));
             }
 
-            AssetDatabase.CreateAsset(clip, assetPath);
+            if (assetPath != null)
+                AssetDatabase.CreateAsset(clip, assetPath);
             return clip;
         }
 
