@@ -10,7 +10,7 @@ VRChat Avatar 的 21 键钢琴 · Windows / Linux / macOS 演奏端
 
 ## 项目简介
 
-ZakoPiano 为 VRChat Humanoid Avatar 添加一架 21 键钢琴。通过轮盘开启钢琴，在桌面演奏窗口用实体键盘弹奏。角色的手移向对应白键，琴键独立下沉和回弹。琴身的 VRChat 空间音源为 PC 桌面与 SteamVR 旁观者播放琴声，并按距离衰减。
+ZakoPiano 为 VRChat Humanoid Avatar 添加一架 21 键钢琴。通过轮盘开启钢琴，用实体键盘全局演奏。托盘服务根据 VRChat 的轮盘状态自动启停琴键。角色的手移向对应白键，琴键独立下沉和回弹。琴身的 VRChat 空间音源为 PC 桌面与 SteamVR 旁观者播放琴声，并按距离衰减。
 
 - 三个八度，C3–B5，自然音按原神风物之诗琴的默认键位排列。
 - 四音复音。每只手跟随本音区最近按下的琴键，同手和弦的其余琴键也各自下沉发声。
@@ -19,7 +19,9 @@ ZakoPiano 为 VRChat Humanoid Avatar 添加一架 21 键钢琴。通过轮盘开
 
 ## 预览
 
-![ZakoPiano 桌面演奏窗口，展示三排键位和收琴提示](docs/preview.png)
+![ZakoPiano 托盘菜单示意图](docs/preview.png)
+
+托盘菜单示意图。菜单外观随操作系统和桌面主题变化。
 
 ## 下载
 
@@ -43,23 +45,43 @@ ZakoPiano 为 VRChat Humanoid Avatar 添加一架 21 键钢琴。通过轮盘开
 4. 点击 **Install ZakoPiano**，保存场景。安装器复制现有的 FX、Action、根菜单和参数配置，再在新资产中加入钢琴功能。安装需要一个根菜单空位和 70 位同步参数空间。
 5. 使用 **Build & Test** 检查琴体、角色手部姿势及原有 Avatar 功能。随后将 PC 版本上传用于多人测试。改动琴位后，如需重新生成动画，请从安装前的 Avatar 副本再装一遍。
 
-### 桌面配套服务
+### 托盘服务
 
-- **Windows**：解压 ZIP，运行 `ZakoPiano.exe`，演奏界面会在默认浏览器打开。
-- **Linux／macOS**：解压后在该目录运行 `./ZakoPiano`。演奏界面由系统浏览器显示，端口由程序自动分配。
-- 运行 `./ZakoPiano --help` 或 `ZakoPiano.exe --help` 可查看参数。
-- 使用 macOS 控制另一台电脑上的 VRChat 时，将下例地址换成同一局域网的实际 IP，确保两台电脑能互相访问所列的 UDP 端口。
+- **Windows**：解压 ZIP 并运行 `ZakoPiano.exe`。图标出现在系统托盘，可能收在折叠区。
+- **Linux**：解压并运行 `./ZakoPiano`。需要支持 StatusNotifier/AppIndicator 的托盘，例如 KDE Plasma。使用 evdev 和 uinput，因此在 KDE Wayland 下也使用同一套输入方式。
+- **macOS**：解压后运行 `ZakoPiano.app`，图标显示在菜单栏。在 **系统设置 → 隐私与安全性** 中授予应用 **输入监控** 和 **辅助功能** 权限。重新运行应用后再开启钢琴。预发布是未公证的应用包，macOS 可能提示无法验证开发者。
+- 可运行 `./ZakoPiano --help` 查看参数。macOS 的可执行文件位于 `ZakoPiano.app/Contents/MacOS/ZakoPiano`。
 
-  | 位置 | 设置 |
-  | --- | --- |
-  | VRChat 所在电脑 | Steam 启动选项 `--osc=9000:192.168.1.20:9001`，其中 `192.168.1.20` 是 Mac 的 IP |
-  | Mac | `./ZakoPiano --target 192.168.1.10:9000 --listen 192.168.1.20:9001`，其中 `192.168.1.10` 是 VRChat 电脑的 IP |
+#### Linux 输入权限
+
+开琴抓取需要读取键盘的 `/dev/input/event*`，并用 `/dev/uinput` 转发其他键。下载附带的规则向当前本地会话授予这些设备的访问权。请以普通桌面用户运行程序。在使用 systemd-logind 的发行版，可按需安装规则：
+
+```sh
+sudo modprobe uinput
+sudo install -m 0644 70-zakopiano.rules /etc/udev/rules.d/70-zakopiano.rules
+sudo udevadm control --reload-rules
+sudo udevadm trigger --subsystem-match=input
+sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput
+```
+
+如果系统仍未授予权限，重新连接键盘或退出并重新登录桌面。组合设备中同时承载鼠标轴的接口会保留给系统。缺少完整琴键的输入设备也保留原样。
+
+#### 局域网控制
+
+macOS 可控制另一台电脑上的 VRChat。将示例地址替换成实际的局域网地址。
+
+| 位置 | 设置 |
+| --- | --- |
+| VRChat 所在电脑 | Steam 启动选项 `--osc=9000:192.168.1.20:9001`，其中 `192.168.1.20` 是 Mac 的 IP |
+| Mac | `./ZakoPiano.app/Contents/MacOS/ZakoPiano --target 192.168.1.10:9000 --listen 192.168.1.20:9001`，其中 `192.168.1.10` 是 VRChat 电脑的 IP |
+
+局域网默认等待轮盘发出的 OSC 状态变化。若已知 VRChat 的 OSCQuery 地址，也可以通过 `--oscquery http://IP:端口` 指定它。
 
 ## 演奏
 
-1. 在 VRChat 轮盘菜单 **Options → OSC** 中启用 OSC，再在 **Expressions** 打开 **ZakoPiano**。
-2. 把焦点切到 ZakoPiano 演奏窗口，按键或点按弹奏。桌面模式可把演奏窗和游戏窗并排，VR 模式可在桌面视图中聚焦演奏窗口。
-3. 在演奏窗口按 **Esc** 或点击 **收起钢琴**。也可在 VRChat 轮盘关闭钢琴。切出窗口会松开已按的键。
+1. 开启托盘服务。在 VRChat 轮盘菜单 **Options → OSC** 中启用 OSC，再在 **Expressions** 打开 **ZakoPiano**。
+2. 托盘显示「演奏中」后，直接用实体键盘弹奏。游戏可以继续保持焦点。
+3. 按 **Esc**、从 VRChat 轮盘关闭钢琴，或选择托盘的 **收起钢琴**。服务会清理已按下的琴键，恢复正常键盘输入。
 
 | 音区 | Do | Re | Mi | Fa | Sol | La | Si |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -67,31 +89,33 @@ ZakoPiano 为 VRChat Humanoid Avatar 添加一架 21 键钢琴。通过轮盘开
 | C4–B4 | A | S | D | F | G | H | J |
 | C3–B3 | Z | X | C | V | B | N | M |
 
-程序按物理键位读取 QWERTY 布局，可直接对照同布局的字母琴谱。游戏窗保持焦点时由 VRChat 处理键盘，演奏窗获得焦点时由 ZakoPiano 处理琴键及 Esc。
+按键按 QWERTY 的物理位置识别，只有这 21 个位置和 Esc 会在演奏期间被消费。其他键继续交给系统。Linux 对 evdev 键盘短暂独占后转发其他事件，收琴时归还设备。服务发送的 OSC 只包含音符、手部及开关状态。
 
 ### 联调
 
-如果轮盘已经打开，演奏窗仍显示「等待轮盘开启」，检查两端是否占用默认的 UDP 9000/9001，并在服务开启后重新切换一次轮盘。需要显式设置本机 OSC 时，可在 Steam 使用 `--osc=9000:127.0.0.1:9001`。已有 OSC 接收器时，可以为 ZakoPiano 另配接收端口。VRChat 目前没有原生 macOS 客户端，macOS 下载项是配套服务。
+服务通过 UDP 接收轮盘状态，同时尝试通过本机 OSCQuery 读取已经打开的钢琴。个别 VRChat 版本或配置不提供当前值时，重新切换一次轮盘。检查默认 UDP 端口 9000/9001 是否可用，必要时为 VRChat 设置 `--osc=9000:127.0.0.1:9001`。VRChat 当前没有原生 macOS 客户端，macOS 下载项是配套服务。
 
-远端通过同步的 Avatar 参数触发琴声。快速同音连击、多人环境下的短音、机械键盘的多键同时按下能力，以及 SteamVR 叠加界面的焦点行为，需要按实际设备测试。Avatar 音频也受旁观者的 Avatar 音量、安全设置及世界设置影响。
+远端通过同步的 Avatar 参数触发琴声。快速同音连击、多人环境下的短音、机械键盘的多键同时按下能力，以及各系统的真实键盘抓取行为，需要按实际设备测试。Avatar 音频也受旁观者的 Avatar 音量、安全设置及世界设置影响。
 
 ## 开发
 
-依赖项为 **Go 1.22+**、**Python 3.9+**。桌面程序只用 Go 标准库，网页内嵌发行二进制，界面由系统浏览器运行。
+依赖项为 **Go 1.22+**、**Python 3.9+**。演奏程序使用原生托盘和系统输入接口。Linux 可交叉编译 Windows 包。macOS 包需要在安装 Xcode 命令行工具的 Mac 上构建。
 
 ```sh
 go test ./...
-go run ./companion --no-browser
+go run ./companion
 python3 tools/build.py --avatar-only
-python3 tools/build.py --version 0.1.0
+python3 tools/build.py --version 0.2.0 --target linux-amd64 --target windows-amd64
+# On macOS
+python3 tools/build.py --version 0.2.0 --companion-only --target darwin-arm64
 ```
 
 | 目录 | 内容 |
 | --- | --- |
 | `avatar/` | Unity 编辑器安装器、手部动画烘焙、低面数琴体和顶点色着色器 |
-| `companion/` | 桌面配套服务、键盘界面、OSC 和四音分配 |
+| `companion/` | 托盘服务、系统键盘抓取、OSC 和四音分配 |
 | `tools/` | 原创钢琴采样合成、Unity 导入包、跨平台程序及校验文件构建 |
-| `docs/` | 演奏窗口预览和发布说明 |
+| `docs/` | 托盘菜单预览和发布说明 |
 
 Unity 端修改后重新构建并导入 .unitypackage。在一个兼容的 PC Avatar 和两个客户端上检查轮盘开关、Esc、双手落点、四音和弦、同音连击、原有菜单及近远听感。
 

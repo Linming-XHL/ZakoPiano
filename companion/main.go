@@ -3,29 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
-	_ "embed"
 	"encoding/binary"
-	"encoding/hex"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"net"
-	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
-	"runtime"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
-
-//go:embed piano.html
-var page string
 
 const prefix = "/avatar/parameters/ZakoPiano/"
 
@@ -37,13 +25,18 @@ type voice struct {
 
 type piano struct {
 	sync.Mutex
-	send       func([]byte)
-	enabled    bool
-	held       [21]uint64
-	voices     [4]voice
-	sequence   uint64
-	hands      [2]int
-	inputOwner string
+	send      func([]byte)
+	enabled   bool
+	held      [21]uint64
+	voices    [4]voice
+	sequence  uint64
+	hands     [2]int
+	epoch     uint64
+	state     chan struct{}
+	hideUntil time.Time
+	lastOSC   time.Time
+	capturing bool
+	lastError string
 }
 
 func oscString(buf *bytes.Buffer, value string) {
@@ -100,7 +93,6 @@ func (p *piano) clear() {
 		}
 	}
 	p.hands = [2]int{}
-	p.inputOwner = ""
 }
 
 func (p *piano) setEnabled(enabled bool, send bool) {
@@ -113,7 +105,18 @@ func (p *piano) setEnabled(enabled bool, send bool) {
 		}
 		p.voices = [4]voice{}
 	}
-	p.enabled = enabled
+	if p.enabled != enabled {
+		p.enabled = enabled
+		p.epoch++
+		p.capturing = false
+		if enabled {
+			p.lastError = ""
+		}
+		p.notify()
+	}
+	if !enabled && send {
+		p.hideUntil = time.Now().Add(2 * time.Second)
+	}
 	if send {
 		p.parameter("Enabled", enabled)
 	}
@@ -210,66 +213,37 @@ func (p *piano) receive(packet []byte, depth int) {
 	case prefix + "Enabled":
 		switch {
 		case kind == ",T":
-			p.setEnabled(true, false)
+			p.remoteEnabled(true)
 		case kind == ",F":
-			p.setEnabled(false, false)
+			p.remoteEnabled(false)
 		case kind == ",i" && len(args) >= 4:
-			p.setEnabled(binary.BigEndian.Uint32(args) != 0, false)
+			p.remoteEnabled(binary.BigEndian.Uint32(args) != 0)
 		}
 	}
 }
 
-type command struct {
-	Action string
-	Client string
-	Note   int
-	Down   bool
-}
-
-func (p *piano) handle(c command) bool {
-	if c.Client == "" || len(c.Client) > 64 {
-		return false
-	}
-	switch c.Action {
-	case "close":
-		p.setEnabled(false, true)
-	case "release":
-		if p.inputOwner == c.Client {
-			p.clear()
-		}
-	case "key":
-		if c.Note < 0 || c.Note >= len(p.held) {
-			return false
-		}
-		if p.enabled && (p.inputOwner == "" || p.inputOwner == c.Client) {
-			p.inputOwner = c.Client
-			p.key(c.Note, c.Down)
-		}
+func (p *piano) notify() {
+	select {
+	case p.state <- struct{}{}:
 	default:
-		return false
 	}
-	return true
 }
 
-func openBrowser(url string) {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "windows":
-		cmd = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url)
-	case "darwin":
-		cmd = exec.Command("open", url)
-	default:
-		cmd = exec.Command("xdg-open", url)
+func (p *piano) remoteEnabled(enabled bool) {
+	if enabled && time.Until(p.hideUntil) > 1850*time.Millisecond {
+		return
 	}
-	if err := cmd.Run(); err != nil {
-		log.Printf("Open the printed URL manually: %v", err)
+	p.lastOSC = time.Now()
+	if !enabled {
+		p.hideUntil = time.Time{}
 	}
+	p.setEnabled(enabled, false)
 }
 
 func main() {
 	targetName := flag.String("target", "127.0.0.1:9000", "VRChat OSC input address")
 	listenName := flag.String("listen", "127.0.0.1:9001", "Local address for VRChat OSC output")
-	noBrowser := flag.Bool("no-browser", false, "Do not launch the default browser")
+	queryURL := flag.String("oscquery", "", "VRChat OSCQuery base URL (autodiscovered on this computer by default)")
 	flag.Parse()
 
 	target, err := net.ResolveUDPAddr("udp", *targetName)
@@ -286,11 +260,13 @@ func main() {
 	}
 	defer output.Close()
 
-	p := &piano{send: func(packet []byte) {
+	p := &piano{state: make(chan struct{}, 1), send: func(packet []byte) {
 		if _, err := output.WriteToUDP(packet, target); err != nil {
 			log.Printf("OSC send: %v", err)
 		}
 	}}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
 	go func() {
 		packet := make([]byte, 65536)
 		for {
@@ -298,81 +274,25 @@ func main() {
 			if err != nil {
 				return
 			}
-			if sender.IP.Equal(target.IP) {
+			if sameHost(sender.IP, target.IP) {
 				p.Lock()
 				p.receive(packet[:size], 0)
 				p.Unlock()
 			}
 		}
 	}()
-
-	local, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer local.Close()
-	var secret [24]byte
-	if _, err := rand.Read(secret[:]); err != nil {
-		log.Fatal(err)
-	}
-	token := hex.EncodeToString(secret[:])
-	host := local.Addr().String()
-	url := "http://" + host
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+token+"'; style-src 'nonce-"+token+"'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
-		_, _ = fmt.Fprint(w, strings.ReplaceAll(page, "ZAKOPIANO_REQUEST_TOKEN", token))
-	})
-	mux.HandleFunc("GET /state", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		p.Lock()
-		defer p.Unlock()
-		_ = json.NewEncoder(w).Encode(struct{ Enabled bool }{p.enabled})
-	})
-	mux.HandleFunc("POST /event", func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Zako-Token")), []byte(token)) != 1 {
-			http.Error(w, "Invalid token", http.StatusForbidden)
-			return
-		}
-		var event command
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&event); err != nil {
-			http.Error(w, "Invalid event", http.StatusBadRequest)
-			return
-		}
-		p.Lock()
-		defer p.Unlock()
-		if !p.handle(event) {
-			http.Error(w, "Invalid event", http.StatusBadRequest)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-	server := http.Server{ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second,
-		WriteTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Host != host {
-				http.Error(w, "Unknown host", http.StatusForbidden)
-				return
-			}
-			mux.ServeHTTP(w, r)
-		})}
-	defer server.Close()
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
+	go watchOSCQuery(ctx, p, target, *queryURL)
+	captureDone := make(chan struct{})
+	go func() {
+		defer close(captureDone)
+		superviseKeyboard(ctx, p)
+	}()
 	go func() {
 		ticker := time.NewTicker(250 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
-				p.Lock()
-				p.setEnabled(false, true)
-				p.Unlock()
-				_ = server.Close()
 				return
 			case now := <-ticker.C:
 				p.Lock()
@@ -381,11 +301,18 @@ func main() {
 			}
 		}
 	}()
-	fmt.Println("ZakoPiano  •  " + url)
-	if !*noBrowser {
-		go openBrowser(url)
+
+	fmt.Printf("ZakoPiano  •  waiting for VRChat OSC from %s\n", target.IP)
+	runTray(ctx, p, stop)
+	p.Lock()
+	if p.enabled {
+		p.setEnabled(false, true)
 	}
-	if err := server.Serve(local); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
-	}
+	p.Unlock()
+	stop()
+	<-captureDone
+}
+
+func sameHost(a, b net.IP) bool {
+	return a.Equal(b) || (a.IsLoopback() && b.IsLoopback())
 }

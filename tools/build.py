@@ -13,6 +13,8 @@ import struct
 import subprocess
 import tarfile
 import tempfile
+import plistlib
+import sys
 import wave
 import zipfile
 
@@ -118,32 +120,65 @@ def build_companion(destination, version, target):
     filename = f"ZakoPiano-{version}-{label}-{arch}"
     with tempfile.TemporaryDirectory() as temporary:
         binary = Path(temporary) / executable
+        settings = {**os.environ, "GOOS": system, "GOARCH": machine, "CGO_ENABLED": "0"}
+        linker = "-s -w"
+        if system == "darwin":
+            if sys.platform != "darwin":
+                raise RuntimeError("The native macOS tray and event tap require macOS with Xcode CLT.")
+            settings.update(CGO_ENABLED="1", CC="clang", MACOSX_DEPLOYMENT_TARGET="11.0")
+        elif system == "windows":
+            linker += " -H=windowsgui"
         subprocess.run(
-            ["go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", binary, "./companion"],
-            cwd=ROOT,
-            check=True,
-            env={**os.environ, "GOOS": system, "GOARCH": machine, "CGO_ENABLED": "0"},
+            ["go", "build", "-trimpath", "-buildvcs=false", f"-ldflags={linker}", "-o", binary, "./companion"],
+            cwd=ROOT, check=True, env=settings,
         )
         if system == "windows":
             with zipfile.ZipFile(destination / (filename + ".zip"), "w", zipfile.ZIP_DEFLATED) as archive:
                 archive.write(binary, executable)
                 archive.write(ROOT / "README.md", "README.md")
-        else:
-            with tarfile.open(destination / (filename + ".tar.gz"), "w:gz") as archive:
+            return
+
+        with tarfile.open(destination / (filename + ".tar.gz"), "w:gz") as archive:
+            if system == "darwin":
+                app = Path(temporary) / "ZakoPiano.app"
+                contents = app / "Contents"
+                macos = contents / "MacOS"
+                macos.mkdir(parents=True)
+                binary.rename(macos / executable)
+                with (contents / "Info.plist").open("wb") as handle:
+                    plistlib.dump({
+                        "CFBundleExecutable": executable,
+                        "CFBundleIdentifier": "io.github.linming-xhl.ZakoPiano",
+                        "CFBundleInfoDictionaryVersion": "6.0",
+                        "CFBundleName": "ZakoPiano",
+                        "CFBundlePackageType": "APPL",
+                        "CFBundleShortVersionString": version,
+                        "CFBundleVersion": version,
+                        "LSMinimumSystemVersion": "11.0",
+                        "LSUIElement": True,
+                        "NSHighResolutionCapable": True,
+                    }, handle)
+                subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
+                archive.add(app, arcname=app.name)
+            else:
                 archive.add(binary, arcname=executable)
-                archive.add(ROOT / "README.md", arcname="README.md")
+                archive.add(ROOT / "tools/70-zakopiano.rules", "70-zakopiano.rules")
+            archive.add(ROOT / "README.md", "README.md")
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--version", default="0.1.0")
+    parser.add_argument("--version", default="0.2.0")
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
-    parser.add_argument("--avatar-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--avatar-only", action="store_true")
+    mode.add_argument("--companion-only", action="store_true")
     parser.add_argument("--target", choices=TARGETS, action="append")
     options = parser.parse_args()
     options.output.mkdir(parents=True, exist_ok=True)
     package = options.output / f"ZakoPiano-{options.version}-Avatar.unitypackage"
-    unity_package(package)
+    if not options.companion_only:
+        unity_package(package)
     if not options.avatar_only:
         with ThreadPoolExecutor(max_workers=2) as pool:
             targets = options.target or TARGETS

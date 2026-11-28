@@ -6,11 +6,11 @@ on:
       tag:
         description: Release tag (vMAJOR.MINOR.PATCH)
         required: true
-        default: v0.1.0
+        default: v0.2.0
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ inputs.tag }}
@@ -18,7 +18,17 @@ concurrency:
 
 jobs:
   package:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            group: linux-windows-avatar
+            arguments: --target linux-amd64 --target linux-arm64 --target windows-amd64 --target windows-arm64
+          - os: macos-15
+            group: macos
+            arguments: --companion-only --target darwin-amd64 --target darwin-arm64
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -32,14 +42,32 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          python3 tools/build.py --version "${RELEASE_TAG#v}"
-          (cd dist && sha256sum -c SHA256SUMS.txt)
+          python3 tools/build.py --version "${RELEASE_TAG#v}" ${{ matrix.arguments }}
+          (cd dist && shasum -a 256 -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.group }}
+          path: dist/ZakoPiano-*
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Publish prerelease
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
           RELEASE_COMMIT: ${{ github.sha }}
         run: |
+          (cd dist && test "$(find . -maxdepth 1 -name 'ZakoPiano-*' | wc -l)" -eq 7 && sha256sum ZakoPiano-* > SHA256SUMS.txt)
           gh release create "$RELEASE_TAG" dist/* \
             --target "$RELEASE_COMMIT" --title "ZakoPiano $RELEASE_TAG" \
             --prerelease --notes-file docs/release-notes.md

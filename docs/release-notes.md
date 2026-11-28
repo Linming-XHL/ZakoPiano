@@ -1,6 +1,8 @@
-ZakoPiano 的首个预发布版本。
+ZakoPiano v0.2.0 将演奏端换成系统托盘服务。
 
-- Avatar 的 21 键钢琴安装包，包含轮盘开关、按键与手部动画、四音复音和琴身空间音频。
-- Windows、Linux、macOS 演奏服务分别提供 x64 和 ARM64 下载。
-- 使用 Ubuntu 交叉构建，并运行配套服务的协议与演奏状态测试。Unity 构建、多人同步、SteamVR 焦点行为及各平台实体键盘尚需实机验证。
-- 请解压对应平台的服务下载并导入 Avatar 安装包。详细步骤见仓库 README。
+- VRChat 轮盘开启钢琴后自动启动全局演奏键位。Esc 清掉琴键并向 Avatar 发送关琴。
+- 捕获范围为 21 个实体琴键和 Esc。Windows 和 macOS 将其余事件交给系统，Linux 使用 uinput 转发其余键盘事件。
+- Linux 下载附带可选的 udev 规则。macOS 需要允许输入监控和辅助功能。
+- 继续提供同版本的 VRChat Avatar 安装包。旧版 Avatar 使用同一 OSC 协议，可与新版服务联用。
+
+本版本为预发布。真实 Wayland、Windows、macOS 键盘与双客户端 VRChat 环境仍需实机验证。
