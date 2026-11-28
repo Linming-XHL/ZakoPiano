@@ -16,6 +16,7 @@ namespace ZakoPiano
         private const string Prefix = "ZakoPiano/";
         private const string Enabled = Prefix + "Enabled";
         private const string RigName = "ZakoPiano";
+        private const string NeutralMarkerName = "Animator Neutral";
         private const string OutputRoot = "Assets/ZakoPianoGenerated";
         private const string SdkAction = "Packages/com.vrchat.avatars/Samples/AV3 Demo Assets/Animation/Controllers/vrc_AvatarV3ActionLayer.controller";
 
@@ -51,10 +52,12 @@ namespace ZakoPiano
                 if (!rig)
                     throw new InvalidOperationException("Select an Avatar with ZakoPiano installed.");
                 var fx = GeneratedController(avatar, VRCAvatarDescriptor.AnimLayerType.FX);
+                var neutral = FindNeutralClip(fx);
                 PianoAudio.Repair(fx, rig, null);
+                PopulateNeutralClip(rig, neutral, true);
                 AssetDatabase.SaveAssets();
                 EditorSceneManager.MarkSceneDirty(avatar.gameObject.scene);
-                EditorUtility.DisplayDialog("ZakoPiano", "Audio settings were updated on the four voices. Save the scene and build the Avatar again.", "OK");
+                EditorUtility.DisplayDialog("ZakoPiano", "Audio and neutral animation settings were repaired. Save the scene and build the Avatar again.", "OK");
             }
             catch (Exception error)
             {
@@ -190,6 +193,7 @@ namespace ZakoPiano
                 throw new InvalidOperationException("The Avatar requires a valid Humanoid rig.");
             var fx = GeneratedController(descriptor, VRCAvatarDescriptor.AnimLayerType.FX);
             var action = GeneratedController(descriptor, VRCAvatarDescriptor.AnimLayerType.Action);
+            var neutral = FindNeutralClip(fx);
             var copy = Instantiate(descriptor.gameObject, descriptor.transform.parent);
             var updates = new List<(AnimationClip target, AnimationClip replacement)>();
             Undo.IncrementCurrentGroup();
@@ -207,6 +211,7 @@ namespace ZakoPiano
                 float result = BuildHands(action, null, animator, piano, null, updates);
 
                 PianoAudio.Repair(fx, rig, far);
+                PopulateNeutralClip(rig, neutral, true);
                 foreach (var update in updates)
                 {
                     Undo.RecordObject(update.target, "Rebake ZakoPiano hand pose");
@@ -299,13 +304,14 @@ namespace ZakoPiano
                 var visual = PianoGeometry.Child(rig, "Visual", Vector3.zero);
                 PianoGeometry.Build(visual, material, folder, out var keys);
                 visual.gameObject.SetActive(true);
-                AnimationClip empty = SaveClip(folder, "Empty", new AnimationClip());
+                var neutral = SaveClip(folder, "Empty", new AnimationClip { frameRate = 60 });
+                PopulateNeutralClip(rig, neutral, false);
                 BuildMode(fx, folder, visual);
                 BuildKeys(fx, folder, keys);
-                BuildAudio(fx, rig, empty);
+                BuildAudio(fx, rig, neutral);
                 var posePiano = PianoGeometry.Child(copy.transform, "Target", position);
                 posePiano.localScale = Vector3.one * scale;
-                float maxError = BuildHands(action, folder, poseAnimator, posePiano, empty);
+                float maxError = BuildHands(action, folder, poseAnimator, posePiano, neutral);
                 visual.gameObject.SetActive(false);
 
                 layers[fxIndex].isDefault = false;
@@ -431,6 +437,35 @@ namespace ZakoPiano
         {
             AssetDatabase.CreateAsset(clip, folder + "/" + name + ".anim");
             return clip;
+        }
+
+        private static AnimationClip FindNeutralClip(AnimatorController fx)
+        {
+            string path = AssetDatabase.GetAssetPath(fx);
+            string folder = path.Substring(0, path.LastIndexOf('/'));
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(folder + "/Empty.anim");
+            if (!clip)
+                throw new InvalidOperationException("The generated ZakoPiano neutral clip is missing from the FX controller folder.");
+            return clip;
+        }
+
+        private static void PopulateNeutralClip(Transform rig, AnimationClip clip, bool recordUndo)
+        {
+            if (!clip.empty)
+                return;
+            var marker = rig.Find(NeutralMarkerName);
+            if (!marker)
+            {
+                marker = PianoGeometry.Child(rig, NeutralMarkerName, Vector3.zero);
+                if (recordUndo)
+                    Undo.RegisterCreatedObjectUndo(marker.gameObject, "Add ZakoPiano neutral target");
+            }
+            if (recordUndo)
+                Undo.RecordObject(clip, "Repair ZakoPiano neutral animation");
+            // Bind a real curve without changing a render, joint or audio property.
+            var binding = EditorCurveBinding.FloatCurve(Path(marker), typeof(Transform), "m_LocalPosition.y");
+            AnimationUtility.SetEditorCurve(clip, binding, AnimationCurve.Constant(0, 1f / 60, 0));
+            EditorUtility.SetDirty(clip);
         }
 
         private static AnimationClip Constant(string folder, string name, string path, Type target, string property, float value)
