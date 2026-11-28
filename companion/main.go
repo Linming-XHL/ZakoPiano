@@ -38,6 +38,8 @@ type piano struct {
 	capturing bool
 	lastError string
 	oscStatus string
+	midi      *midiPlayback
+	midiError string
 }
 
 func oscString(buf *bytes.Buffer, value string) {
@@ -96,15 +98,22 @@ func (p *piano) clear() {
 	p.hands = [2]int{}
 }
 
+func (p *piano) silence() {
+	p.clear()
+	for i, v := range p.voices {
+		if v.age != 0 {
+			p.parameter(indexed("Voice", i), 0)
+		}
+	}
+	p.voices = [4]voice{}
+}
+
 func (p *piano) setEnabled(enabled bool, send bool) {
 	if !enabled {
-		p.clear()
-		for i, v := range p.voices {
-			if v.age != 0 {
-				p.parameter(indexed("Voice", i), 0)
-			}
+		if p.midi != nil && (p.midi.begun || send) {
+			p.stopMIDI()
 		}
-		p.voices = [4]voice{}
+		p.silence()
 	}
 	if p.enabled != enabled {
 		p.enabled = enabled
@@ -123,6 +132,9 @@ func (p *piano) setEnabled(enabled bool, send bool) {
 	}
 	if send {
 		p.parameter("Enabled", enabled)
+	}
+	if enabled {
+		p.beginMIDI()
 	}
 }
 
@@ -149,12 +161,7 @@ func (p *piano) key(note int, down bool) {
 	}
 	p.parameter(indexed("Key", note), down)
 	if down {
-		p.sequence++
-		p.held[note] = p.sequence
-		i := selectVoice(p.voices, p.held)
-		bank := 1 - p.voices[i].bank
-		p.voices[i] = voice{note, bank, p.sequence, time.Now().Add(2300 * time.Millisecond)}
-		p.parameter(indexed("Voice", i), note+1+21*bank)
+		p.strike(note)
 	} else {
 		p.held[note] = 0
 	}
@@ -174,6 +181,15 @@ func (p *piano) key(note int, down bool) {
 		p.hands[hand] = handNote
 		p.parameter(indexed("Hand", hand), handNote)
 	}
+}
+
+func (p *piano) strike(note int) {
+	p.sequence++
+	p.held[note] = p.sequence
+	i := selectVoice(p.voices, p.held)
+	bank := 1 - p.voices[i].bank
+	p.voices[i] = voice{note, bank, p.sequence, time.Now().Add(2300 * time.Millisecond)}
+	p.parameter(indexed("Voice", i), note+1+21*bank)
 }
 
 func (p *piano) expireVoices(now time.Time) {
@@ -213,6 +229,7 @@ func (p *piano) receive(packet []byte, depth int) {
 	case "/avatar/change":
 		if kind == ",s" {
 			p.lastOSC = time.Now()
+			p.stopMIDI()
 			p.setEnabled(false, false)
 			p.setOSCStatus("VRChat 已连接 · 等待当前 Avatar 的钢琴参数")
 		}
@@ -322,6 +339,8 @@ func main() {
 	p.Lock()
 	if p.enabled {
 		p.setEnabled(false, true)
+	} else {
+		p.stopMIDI()
 	}
 	p.Unlock()
 	stop()

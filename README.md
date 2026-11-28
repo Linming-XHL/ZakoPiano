@@ -100,6 +100,14 @@ macOS 可控制另一台电脑上的 VRChat。将示例地址替换成实际的�
 
 按键按 QWERTY 的物理位置识别，只有这 21 个位置和 Esc 会在演奏期间被消费。其他键继续交给系统。Linux 对 evdev 键盘短暂独占后转发其他事件，收琴时归还设备。服务发送的 OSC 只包含音符、手部及开关状态。
 
+### MIDI 播放
+
+1. 在托盘点击 **导入 MIDI…**，选择本地 `.mid` 或 `.midi` 文件。支持按节拍计时的 MIDI 0 型和 1 型，文件上限为 16 MiB。Linux 文件选择需要 `kdialog` 或 `zenity`。
+2. 点击 **播放 MIDI**。钢琴处于关闭状态时，程序先请求 VRChat 开琴，收到确认后从头播放。
+3. 点击 **停止 MIDI** 可立即结束并清空琴键，随后可继续手弹。按 **Esc** 或在游戏里收琴也会停止播放。
+
+音域转换借鉴 [Open Note Block Studio](https://github.com/OpenNBS/NoteBlockStudio/blob/main/scripts/import_midi/import_midi.gml) 的整八度折叠。超出 C3–B5 的音按八度搬回，黑键映射至最近的白键，距离相同时取较低的白键。播放使用 MIDI 的速度变化和音符时序，跳过通用 MIDI 鼓组。超过四音的同时起奏和弦优先保留最低音、最高音和力度较大的内声部。曲目通过现有的 Avatar 音源播放，快速音符和密集和弦的远端听感受 VRChat 同步限制。
+
 ### 联调
 
 服务通过 UDP 接收轮盘状态，并尝试用 OSCQuery 读取已经打开的钢琴。在 Linux Steam／Proton 和 Windows 上，服务也会从本机最新的 VRChat 日志读取公布的 OSCQuery 端口，只使用端口数字。托盘会区分等待 OSC、已连接等待开琴、当前 Avatar 无钢琴参数及正在演奏。

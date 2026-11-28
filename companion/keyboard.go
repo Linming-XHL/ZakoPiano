@@ -40,14 +40,14 @@ func (c *keyCapture) handle(device, code int, down, repeat bool) bool {
 			delete(c.blocked, id)
 			if code != escape {
 				c.counts[code]--
-				if c.active() && c.counts[code] == 0 {
+				if c.active() && p.midi == nil && c.counts[code] == 0 {
 					p.key(code, false)
 				}
 			}
 		}
 		return true
 	}
-	if !down || repeat || !c.active() {
+	if !down || repeat || !c.active() || (p.midi != nil && code != escape) {
 		return false
 	}
 	c.blocked[id] = struct{}{}
@@ -71,7 +71,7 @@ func (c *keyCapture) detached(device int) {
 		delete(c.blocked, id)
 		if id.note != escape {
 			c.counts[id.note]--
-			if c.active() && c.counts[id.note] == 0 {
+			if c.active() && p.midi == nil && c.counts[id.note] == 0 {
 				p.key(id.note, false)
 			}
 		}
